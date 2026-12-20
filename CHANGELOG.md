@@ -4,6 +4,24 @@ All notable changes to ClawRouter.
 
 ---
 
+## Unreleased — TWZRD fork
+
+### Added — opt-in TWZRD x402 gate (off by default)
+
+`twzrd-x402-gate@0.31.0` (exact pin) is wired into the x402 pre-sign path with
+`createTwzrdPayKitBeforePaymentHook(routerProfile({ failOpen: false }))`. No
+attribution or caller-identifying options are passed.
+
+Enable with `TWZRD_X402_GATE=1`, `startProxy({ twzrdX402Gate: true })`, or
+plugin config `twzrdX402Gate: true`. SpendControl / allow-deny still run first
+and are never replaced. Disabled (the default) is unchanged.
+
+Offline proof: `src/twzrd-x402-gate.test.ts` — allowed and refused payment
+paths, fail-closed lookup failures, disabled-path parity, and a header/privacy
+audit, with `globalThis.fetch` throwing on any escaped URL.
+
+---
+
 ## v0.12.309 — November 5, 2026
 
 ### A positive `maxCostPerRun` now covers `/v1/messages`

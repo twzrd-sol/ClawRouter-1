@@ -1098,21 +1098,34 @@ export function assertSpendPolicyAllows(
 }
 
 /**
- * Register the fail-closed spend-policy hook on an x402 client.
+ * Reservations taken by `registerSpendPolicyHook`, keyed on the x402
+ * `selectedRequirements` object of that `createPaymentPayload` call
+ * (`@x402/core` passes the same object to before / after / failure hooks).
  *
- * Reservations are keyed on the `selectedRequirements` object, which
- * `@x402/core` passes by reference to the before / after / failure hooks of
- * the same `createPaymentPayload` call, so concurrent payments never settle
- * each other's reservation.
+ * A later `onBeforePaymentCreation` hook (TWZRD) that throws does not run
+ * x402's failure hooks, so that hook must release through this map or the
+ * hourly/daily window stays held until TTL.
  */
-export function registerSpendPolicyHook(x402: x402Client, control: SpendControl): void {
-  const reservations = new WeakMap<object, string>();
+const spendPolicyReservations = new WeakMap<object, { control: SpendControl; id: string }>();
 
+/** Drop a pre-sign reservation if one is held for this quote. Idempotent. */
+export function releaseSpendPolicyReservation(selected: object): void {
+  const held = spendPolicyReservations.get(selected);
+  if (held === undefined) return;
+  spendPolicyReservations.delete(selected);
+  held.control.releaseReservation(held.id);
+}
+
+/** Register the fail-closed spend-policy hook on an x402 client. */
+export function registerSpendPolicyHook(x402: x402Client, control: SpendControl): void {
   x402.onBeforePaymentCreation(async (ctx) => {
     const selected = ctx.selectedRequirements as unknown as QuotedRequirements;
     const reservationId = assertSpendPolicyAllows(control, selected);
     if (reservationId !== undefined) {
-      reservations.set(ctx.selectedRequirements as unknown as object, reservationId);
+      spendPolicyReservations.set(ctx.selectedRequirements as unknown as object, {
+        control,
+        id: reservationId,
+      });
     }
   });
 
@@ -1121,21 +1134,16 @@ export function registerSpendPolicyHook(x402: x402Client, control: SpendControl)
   // settles upstream still counts against the window.
   x402.onAfterPaymentCreation(async (ctx) => {
     const key = ctx.selectedRequirements as unknown as object;
-    const id = reservations.get(key);
-    if (id !== undefined) {
-      reservations.delete(key);
-      control.settleReservation(id, { action: "x402 payment" });
+    const held = spendPolicyReservations.get(key);
+    if (held !== undefined) {
+      spendPolicyReservations.delete(key);
+      held.control.settleReservation(held.id, { action: "x402 payment" });
     }
   });
 
   // Never signed: release, or the window drains on failures that cost nothing.
   x402.onPaymentCreationFailure(async (ctx) => {
-    const key = ctx.selectedRequirements as unknown as object;
-    const id = reservations.get(key);
-    if (id !== undefined) {
-      reservations.delete(key);
-      control.releaseReservation(id);
-    }
+    releaseSpendPolicyReservation(ctx.selectedRequirements as unknown as object);
   });
 }
 

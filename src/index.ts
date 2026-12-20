@@ -1082,6 +1082,10 @@ async function startProxyInBackground(
     // registered below use the same instance, so hourly/daily/session windows
     // cover every surface and a /policy write reaches the live signer.
     spendControl: sharedControl,
+    twzrdX402Gate:
+      typeof api.pluginConfig?.twzrdX402Gate === "boolean"
+        ? (api.pluginConfig.twzrdX402Gate as boolean)
+        : undefined,
     onCatalogUpdated: (catalogModels) => {
       if (startupGeneration !== undefined && !isProxyStartupCurrent(startupGeneration)) return;
       injectModelsConfig(api.logger, { catalogModels });
@@ -2843,6 +2847,11 @@ export {
   CAIP2_ARC,
   PAYABLE_NETWORKS,
 } from "./spend-control.js";
+export {
+  isTwzrdX402GateEnabled,
+  registerTwzrdX402GateHook,
+  TwzrdGateError,
+} from "./twzrd-x402-gate.js";
 export type {
   SpendWindow,
   PolicyList,

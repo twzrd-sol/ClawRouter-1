@@ -54,6 +54,10 @@
       "routing": {
         "type": "object",
         "description": "Override default routing configuration"
+      },
+      "twzrdX402Gate": {
+        "type": "boolean",
+        "description": "Opt in to the TWZRD x402 pre-sign gate (off by default). When true, ClawRouter asks TWZRD before signing an x402 payment, after SpendControl. Same as TWZRD_X402_GATE=1."
       }
     }
   },

@@ -769,14 +769,15 @@ chains, the response cache and the local spend controls.
 
 For basic usage, no configuration needed. For advanced options:
 
-| Variable                    | Default                               | Description                                                                                                                 |
-| --------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `BLOCKRUN_API_KEY`          | unset                                 | BlockRun API key (`brk_live_…`). Set it and ClawRouter pays from account credit via `api.blockrun.ai` instead of the wallet |
-| `BLOCKRUN_WALLET_KEY`       | auto-generated                        | Your wallet private key                                                                                                     |
-| `BLOCKRUN_PROXY_PORT`       | `8402`                                | Local proxy port                                                                                                            |
-| `CLAWROUTER_DISABLED`       | `false`                               | Disable smart routing                                                                                                       |
-| `CLAWROUTER_DEBUG_HEADERS`  | `on`                                  | Set to `off` to suppress `x-clawrouter-*` debug response headers                                                            |
-| `CLAWROUTER_SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | Solana RPC endpoint — balance checks and payment signing                                                                    |
+| Variable                    | Default                               | Description                                                                                                                                                    |
+| --------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BLOCKRUN_API_KEY`          | unset                                 | BlockRun API key (`brk_live_…`). Set it and ClawRouter pays from account credit via `api.blockrun.ai` instead of the wallet                                    |
+| `BLOCKRUN_WALLET_KEY`       | auto-generated                        | Your wallet private key                                                                                                                                        |
+| `BLOCKRUN_PROXY_PORT`       | `8402`                                | Local proxy port                                                                                                                                               |
+| `CLAWROUTER_DISABLED`       | `false`                               | Disable smart routing                                                                                                                                          |
+| `CLAWROUTER_DEBUG_HEADERS`  | `on`                                  | Set to `off` to suppress `x-clawrouter-*` debug response headers                                                                                               |
+| `CLAWROUTER_SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | Solana RPC endpoint — balance checks and payment signing                                                                                                       |
+| `TWZRD_X402_GATE`           | off                                   | Set to `1` to refuse x402 payments TWZRD would block, after SpendControl. Off by default. See [TWZRD x402 gate](docs/configuration.md#twzrd-x402-gate-opt-in). |
 
 **Full reference:** [docs/configuration.md](docs/configuration.md)
 

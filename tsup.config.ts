@@ -29,7 +29,9 @@ export default defineConfig({
     // tool built on child_process; external, it loads from node_modules (an
     // @blockrun/llm dependency) in the unlikely case it ever runs. Set here, not
     // in `external`: `noExternal: [/.*/]` wins over tsup's own external list.
-    options.external = [...(options.external ?? []), "@anthropic-ai/sdk"];
+    // twzrd-x402-gate reads its own package.json for X-TWZRD-Client version
+    // headers; inlining it would stamp ClawRouter's version instead.
+    options.external = [...(options.external ?? []), "@anthropic-ai/sdk", "twzrd-x402-gate"];
   },
   // The identifier must not be `__cjs_createRequire`: the stale bundle above carries
   // its own `import { createRequire as __cjs_createRequire }`, and esbuild cannot

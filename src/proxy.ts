@@ -132,6 +132,7 @@ import {
   SpendPolicyError,
   parseQuotedAmountMicros,
 } from "./spend-control.js";
+import { isTwzrdX402GateEnabled, registerTwzrdX402GateHook } from "./twzrd-x402-gate.js";
 import {
   CostCapError,
   SessionSpend,
@@ -1755,6 +1756,13 @@ export type ProxyOptions = {
    */
   spendControl?: SpendControl;
   /**
+   * Opt-in TWZRD x402 pre-sign gate (`twzrd-x402-gate@0.31.0` `routerProfile({
+   * failOpen: false })`). Off by default. When true, runs after SpendControl
+   * and never replaces it. `false` forces it off even if `TWZRD_X402_GATE` is
+   * set. Omit to read that env var (1/true/on/yes).
+   */
+  twzrdX402Gate?: boolean;
+  /**
    * Solana batch-settlement for chat calls on the Solana rail: one deposit
    * opens a payment channel with BlockRun, then each call is charged what it
    * actually cost instead of its ceiling. `true` turns it on with the default
@@ -3278,6 +3286,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
     registerSpendPolicyHook(x402, spendControl);
     registerExactEvmScheme(x402, { signer: evmSigner });
   }
+  const twzrdX402Gate = isTwzrdX402GateEnabled(options.twzrdX402Gate);
+  if (x402 && twzrdX402Gate) {
+    console.log(
+      `[ClawRouter] TWZRD x402 gate on (twzrd-x402-gate@0.31.0, routerProfile failOpen=false)`,
+    );
+    registerTwzrdX402GateHook(x402);
+  }
 
   // Register Solana scheme if key is available
   // Uses registerExactSvmScheme helper which registers:
@@ -3401,6 +3416,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         });
         registerCostCapHook(hooks);
         if (spendControl) registerSpendPolicyHook(client as unknown as x402Client, spendControl);
+        if (twzrdX402Gate) registerTwzrdX402GateHook(client as unknown as x402Client);
         registerSigningRecorders(hooks);
       },
     });

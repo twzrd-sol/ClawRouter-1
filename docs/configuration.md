@@ -15,6 +15,7 @@ Complete reference for ClawRouter configuration options.
 - [Tier Overrides](#tier-overrides)
 - [Scoring Weights](#scoring-weights)
 - [Spend Control & Counterparty Policy](#spend-control--counterparty-policy)
+- [TWZRD x402 gate (opt-in)](#twzrd-x402-gate-opt-in)
 - [Testing Configuration](#testing-configuration)
 
 ---
@@ -32,6 +33,7 @@ Complete reference for ClawRouter configuration options.
 | `CLAWROUTER_DISABLED`       | `false`                               | Set to `true` to disable smart routing (pass requests through as-is).                                                                                       |
 | `CLAWROUTER_WORKER`         | -                                     | Set to `1` to enable Worker Mode (earn USDC by running health checks).                                                                                      |
 | `CLAWROUTER_DEBUG_HEADERS`  | (on)                                  | Set to `off`/`false`/`0` to suppress the `x-clawrouter-*` debug response headers.                                                                           |
+| `TWZRD_X402_GATE`           | (off)                                 | Set to `1` to run TWZRD's x402 pre-sign gate after SpendControl (`routerProfile({ failOpen: false })`). Off by default.                                     |
 | `BLOCKRUN_WEB_SEARCH`       | (auto-enabled)                        | Set to `off` to disable BlockRun's Exa web search provider registration.                                                                                    |
 
 ---
@@ -793,6 +795,47 @@ retried against other models: a policy denial is a decision, not an outage.
 **Scope:** this governs payments made by the proxy. Local tools that sign with
 the same wallet outside the proxy's x402 client (Polymarket funding and order
 placement, `clawrouter doctor`'s probe) are not covered.
+
+---
+
+## TWZRD x402 gate (opt-in)
+
+Off by default. SpendControl stays the vendor-neutral pre-sign path. Setting
+`TWZRD_X402_GATE=1` (or `startProxy({ twzrdX402Gate: true })`, or plugin config
+`twzrdX402Gate: true`) composes `twzrd-x402-gate@0.31.0`'s
+`routerProfile({ failOpen: false })` onto the same `onBeforePaymentCreation`
+chain, **after** SpendControl / allow-deny. It never replaces those checks: a
+blocked payee is refused locally and TWZRD is not called.
+
+```bash
+export TWZRD_X402_GATE=1
+```
+
+```ts
+await startProxy({ twzrdX402Gate: true /* ... */ });
+```
+
+Fail-closed: a TWZRD lookup timeout, thrown fetch, 401/429/503 on preflight,
+or non-JSON body refuses the payment and the wallet does not sign. An intel
+outage does not fail open.
+
+### What the offline proof verifies
+
+`src/twzrd-x402-gate.test.ts` never reaches a real network, wallet, or RPC.
+`globalThis.fetch` throws on any URL that is not the mocked intel host (or the
+local 402 fixture used by the `startProxy` cases). It checks:
+
+| Path                                                                                                                                | Result                                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gate off (default)                                                                                                                  | No TWZRD lookup; existing sign behaviour unchanged                                                                                                       |
+| Clean seller, unknown seller at/under `recommended_cap_usdc`                                                                        | Lookup allows; signing runs                                                                                                                              |
+| Blocked seller, `wash_flagged: true`, unknown over cap or uncapped                                                                  | Signing never runs                                                                                                                                       |
+| Fail-closed lookup: timeout, exception, 401, 429, 503, non-JSON (preflight); timeout, exception, 429, 503, non-JSON (merchant_card) | Signing never runs                                                                                                                                       |
+| Headers                                                                                                                             | Preflight sends `X-TWZRD-Client` / `X-Twzrd-Caller: twzrd-x402-gate/0.31.0` (no integration/run-id). Merchant card sends `accept: application/json` only |
+
+`0.31.0` treats merchant_card HTTP 401/404 as reachable with no wash signal, so
+those statuses do **not** fail-closed on this profile (`refuseWashUnknown: false`).
+That gap is asserted as observed behaviour in the same file.
 
 ---
 

@@ -118,6 +118,8 @@ Environment Variables:
   BLOCKRUN_WALLET_KEY     Private key for x402 payments (auto-generated if not set)
   BLOCKRUN_PROXY_PORT     Default proxy port (default: 8402)
   CLAWROUTER_PAYMENT_CHAIN  solana | base | arc — overrides the saved chain
+  TWZRD_X402_GATE         Set to 1 to refuse x402 payments TWZRD would block
+                          (off by default; fail-closed; after SpendControl)
 
 For more info: https://blockrun.ai/clawrouter.md
 `);

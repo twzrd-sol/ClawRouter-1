@@ -280654,30 +280654,34 @@ function assertSpendPolicyAllows(control, selected) {
   }
   return control.reserve(estimatedCost3);
 }
+var spendPolicyReservations = /* @__PURE__ */ new WeakMap();
+function releaseSpendPolicyReservation(selected) {
+  const held = spendPolicyReservations.get(selected);
+  if (held === void 0) return;
+  spendPolicyReservations.delete(selected);
+  held.control.releaseReservation(held.id);
+}
 function registerSpendPolicyHook(x402, control) {
-  const reservations = /* @__PURE__ */ new WeakMap();
   x402.onBeforePaymentCreation(async (ctx) => {
     const selected = ctx.selectedRequirements;
     const reservationId = assertSpendPolicyAllows(control, selected);
     if (reservationId !== void 0) {
-      reservations.set(ctx.selectedRequirements, reservationId);
+      spendPolicyReservations.set(ctx.selectedRequirements, {
+        control,
+        id: reservationId
+      });
     }
   });
   x402.onAfterPaymentCreation(async (ctx) => {
     const key3 = ctx.selectedRequirements;
-    const id2 = reservations.get(key3);
-    if (id2 !== void 0) {
-      reservations.delete(key3);
-      control.settleReservation(id2, { action: "x402 payment" });
+    const held = spendPolicyReservations.get(key3);
+    if (held !== void 0) {
+      spendPolicyReservations.delete(key3);
+      held.control.settleReservation(held.id, { action: "x402 payment" });
     }
   });
   x402.onPaymentCreationFailure(async (ctx) => {
-    const key3 = ctx.selectedRequirements;
-    const id2 = reservations.get(key3);
-    if (id2 !== void 0) {
-      reservations.delete(key3);
-      control.releaseReservation(id2);
-    }
+    releaseSpendPolicyReservation(ctx.selectedRequirements);
   });
 }
 function settledChargeUsd(response) {
@@ -287411,6 +287415,38 @@ async function resolvePaymentChain() {
   return loadPaymentChain();
 }
 
+// src/twzrd-x402-gate.ts
+import { createTwzrdPayKitBeforePaymentHook, routerProfile } from "twzrd-x402-gate";
+var ENABLED_SPELLINGS = /* @__PURE__ */ new Set(["1", "true", "on", "yes"]);
+var TwzrdGateError = class extends SpendPolicyError {
+  constructor(reason) {
+    super(reason);
+    this.name = "TwzrdGateError";
+  }
+};
+function isTwzrdX402GateEnabled(option, env = process.env) {
+  if (option === true) return true;
+  if (option === false) return false;
+  const raw = (env.TWZRD_X402_GATE ?? "").trim().toLowerCase();
+  return ENABLED_SPELLINGS.has(raw);
+}
+function registerTwzrdX402GateHook(x402) {
+  const evaluate = createTwzrdPayKitBeforePaymentHook(routerProfile({ failOpen: false }));
+  x402.onBeforePaymentCreation(async (ctx) => {
+    try {
+      const result = await evaluate(ctx);
+      if (result && result.abort) {
+        throw new TwzrdGateError(result.reason);
+      }
+    } catch (err) {
+      releaseSpendPolicyReservation(ctx.selectedRequirements);
+      if (err instanceof TwzrdGateError) throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      throw new TwzrdGateError(message);
+    }
+  });
+}
+
 // src/session-spend.ts
 function parseMicros(raw) {
   if (raw === void 0 || !/^\d+$/.test(raw)) return void 0;
@@ -291966,6 +292002,13 @@ async function startProxy(options) {
     registerSpendPolicyHook(x402, spendControl);
     registerExactEvmScheme(x402, { signer: evmSigner });
   }
+  const twzrdX402Gate = isTwzrdX402GateEnabled(options.twzrdX402Gate);
+  if (x402 && twzrdX402Gate) {
+    console.log(
+      `[ClawRouter] TWZRD x402 gate on (twzrd-x402-gate@0.31.0, routerProfile failOpen=false)`
+    );
+    registerTwzrdX402GateHook(x402);
+  }
   let solanaAddress;
   if (x402 && solanaPrivateKeyBytes) {
     const { registerExactSvmScheme: registerExactSvmScheme2 } = await Promise.resolve().then(() => (init_client3(), client_exports3));
@@ -292032,6 +292075,7 @@ async function startProxy(options) {
         });
         registerCostCapHook(hooks);
         if (spendControl) registerSpendPolicyHook(client, spendControl);
+        if (twzrdX402Gate) registerTwzrdX402GateHook(client);
         registerSigningRecorders(hooks);
       }
     });
@@ -293837,9 +293881,7 @@ async function proxyRequest(req, res, apiBase, payFetch, options, routerOpts, de
           console.log(`[ClawRouter] /imagegen command \u2192 showing usage help`);
           return;
         }
-        console.log(
-          `[ClawRouter] /imagegen command \u2192 ${imageModel} (${imageSize}): ${imagePrompt.slice(0, 80)}...`
-        );
+        console.log(`[ClawRouter] /imagegen command \u2192 ${imageModel} (${imageSize})`);
         const imagegenAbort = new AbortController();
         res.on("close", () => {
           if (!res.writableEnded) imagegenAbort.abort();
@@ -294130,9 +294172,7 @@ async function proxyRequest(req, res, apiBase, payFetch, options, routerOpts, de
           sendImg2ImgText(`Failed to read image file: ${fileErrMsg}`);
           return;
         }
-        console.log(
-          `[ClawRouter] /img2img \u2192 ${img2imgModel} (${img2imgSize}): ${img2imgPrompt.slice(0, 80)}`
-        );
+        console.log(`[ClawRouter] /img2img \u2192 ${img2imgModel} (${img2imgSize})`);
         const img2imgAbort = new AbortController();
         res.on("close", () => {
           if (!res.writableEnded) img2imgAbort.abort();
@@ -296022,7 +296062,7 @@ data: [DONE]
       const sameCount = tailChars.filter((c) => c === firstChar).length;
       if (isPunct && sameCount >= 60) {
         console.warn(
-          `[ClawRouter] \u26A0\uFE0F  Degenerate output detected \u2014 model=${actualModelUsed || "unknown"} len=${accumulatedContent.length} head=${JSON.stringify(accumulatedContent.slice(0, 40))} tail_repeats_${JSON.stringify(firstChar)}=${sameCount}/80`
+          `[ClawRouter] \u26A0\uFE0F  Degenerate output detected \u2014 model=${actualModelUsed || "unknown"} len=${accumulatedContent.length} tail_repeats=${sameCount}/80`
         );
       }
     }
@@ -308757,6 +308797,7 @@ async function startProxyInBackground(api, startupGeneration) {
     // registered below use the same instance, so hourly/daily/session windows
     // cover every surface and a /policy write reaches the live signer.
     spendControl: sharedControl,
+    twzrdX402Gate: typeof api.pluginConfig?.twzrdX402Gate === "boolean" ? api.pluginConfig.twzrdX402Gate : void 0,
     onCatalogUpdated: (catalogModels) => {
       if (startupGeneration !== void 0 && !isProxyStartupCurrent(startupGeneration)) return;
       injectModelsConfig(api.logger, { catalogModels });
@@ -310071,6 +310112,7 @@ export {
   SolanaBalanceMonitor,
   SpendControl,
   SpendPolicyError,
+  TwzrdGateError,
   UnreadableSpendPolicyError,
   VISIBLE_OPENCLAW_MODELS,
   assertSpendPolicyAllows,
@@ -310108,11 +310150,13 @@ export {
   isInsufficientFundsError,
   isRetryable,
   isRpcError2 as isRpcError,
+  isTwzrdX402GateEnabled,
   isValidMnemonic,
   loadPaymentChain,
   logUsage,
   parseCallArgs,
   registerSpendPolicyHook,
+  registerTwzrdX402GateHook,
   removeRuntimeMcpConfig,
   resolveModelAlias,
   resolvePaymentChain,

@@ -1136,14 +1136,7 @@ type QuotedRequirements = {
  * `SpendPolicyError` when the payment must not be signed.
  */
 declare function assertSpendPolicyAllows(control: SpendControl, selected: QuotedRequirements): string | undefined;
-/**
- * Register the fail-closed spend-policy hook on an x402 client.
- *
- * Reservations are keyed on the `selectedRequirements` object, which
- * `@x402/core` passes by reference to the before / after / failure hooks of
- * the same `createPaymentPayload` call, so concurrent payments never settle
- * each other's reservation.
- */
+/** Register the fail-closed spend-policy hook on an x402 client. */
 declare function registerSpendPolicyHook(x402: x402Client, control: SpendControl): void;
 declare function formatDuration(seconds: number): string;
 
@@ -1476,6 +1469,13 @@ type ProxyOptions = {
      */
     spendControl?: SpendControl;
     /**
+     * Opt-in TWZRD x402 pre-sign gate (`twzrd-x402-gate@0.31.0` `routerProfile({
+     * failOpen: false })`). Off by default. When true, runs after SpendControl
+     * and never replaces it. `false` forces it off even if `TWZRD_X402_GATE` is
+     * set. Omit to read that env var (1/true/on/yes).
+     */
+    twzrdX402Gate?: boolean;
+    /**
      * Solana batch-settlement for chat calls on the Solana rail: one deposit
      * opens a payment channel with BlockRun, then each call is charged what it
      * actually cost instead of its ceiling. `true` turns it on with the default
@@ -1710,6 +1710,27 @@ declare class RequestDeduplicator {
     /** Prune expired completed entries. */
     private prune;
 }
+
+/**
+ * TWZRD refused the payment. A SpendPolicyError so the proxy reports a local
+ * denial (403 spend_policy_denied) instead of walking the paid fallback chain.
+ */
+declare class TwzrdGateError extends SpendPolicyError {
+    constructor(reason: string);
+}
+/**
+ * Whether the TWZRD x402 gate should run.
+ *
+ * An explicit `true`/`false` option wins. Otherwise `TWZRD_X402_GATE` must be
+ * one of 1/true/on/yes (any case). Unset, empty, or any other value is off.
+ */
+declare function isTwzrdX402GateEnabled(option?: boolean, env?: Record<string, string | undefined>): boolean;
+/**
+ * Register the TWZRD lookup after SpendControl. Abort becomes TwzrdGateError
+ * and any reservation SpendControl just took is released — x402 does not run
+ * failure hooks when a later before-hook throws.
+ */
+declare function registerTwzrdX402GateHook(x402: x402Client): void;
 
 /** Derive the Solana seed at m/44'/501'/0'/0' using SLIP-0010 Ed25519. */
 declare function deriveSolanaKeyBytes(mnemonic: string): Uint8Array;
@@ -2108,5 +2129,5 @@ declare function buildImageGenerationProvider(): ImageGenerationProviderPlugin;
 
 declare const plugin: OpenClawPluginDefinition;
 
-export { BALANCE_THRESHOLDS, BLOCKRUN_MODELS, BLOCKRUN_PLUGIN_ID, BalanceMonitor, CAIP2_ARC, CAIP2_BASE, CAIP2_SOLANA_MAINNET, DEFAULT_RETRY_CONFIG, DEFAULT_SESSION_CONFIG, EmptyWalletError, FileSpendControlStorage, InMemorySpendControlStorage, InsufficientFundsError, MODEL_ALIASES, MalformedSpendPolicyError, OPENCLAW_MODELS, PARTNER_SERVICES, PAYABLE_NETWORKS, PAYMENT_SETTLED_NO_COMPLETION, RequestDeduplicator, ResponseCache, RpcError, SessionStore, SolanaBalanceMonitor, SpendControl, SpendPolicyError, UnreadableSpendPolicyError, VISIBLE_OPENCLAW_MODELS, assertSpendPolicyAllows, blockrunProvider, buildImageGenerationProvider, buildPartnerTools, buildProviderModels, clearStats, plugin as default, deriveAllKeys, deriveEvmKey, deriveSolanaKeyBytes, fetchWithRetry, formatDuration, formatStatsAscii, generateWalletMnemonic, getAgenticModels, getModelContextWindow, getPartnerService, getProxyPort, getSessionId, getStats, hashRequestContent, injectAuthProfile, injectModelsConfig, isAgenticModel, isBalanceError, isBlockrunWebSearchDisabled, isEmptyWalletError, isInsufficientFundsError, isRetryable, isRpcError, isValidMnemonic, loadPaymentChain, logUsage, parseCallArgs, registerSpendPolicyHook, removeRuntimeMcpConfig, resolveModelAlias, resolvePaymentChain, savePaymentChain, setRuntimeProviderConfig, setupSolana, startProxy, syncAgentModelCache };
+export { BALANCE_THRESHOLDS, BLOCKRUN_MODELS, BLOCKRUN_PLUGIN_ID, BalanceMonitor, CAIP2_ARC, CAIP2_BASE, CAIP2_SOLANA_MAINNET, DEFAULT_RETRY_CONFIG, DEFAULT_SESSION_CONFIG, EmptyWalletError, FileSpendControlStorage, InMemorySpendControlStorage, InsufficientFundsError, MODEL_ALIASES, MalformedSpendPolicyError, OPENCLAW_MODELS, PARTNER_SERVICES, PAYABLE_NETWORKS, PAYMENT_SETTLED_NO_COMPLETION, RequestDeduplicator, ResponseCache, RpcError, SessionStore, SolanaBalanceMonitor, SpendControl, SpendPolicyError, TwzrdGateError, UnreadableSpendPolicyError, VISIBLE_OPENCLAW_MODELS, assertSpendPolicyAllows, blockrunProvider, buildImageGenerationProvider, buildPartnerTools, buildProviderModels, clearStats, plugin as default, deriveAllKeys, deriveEvmKey, deriveSolanaKeyBytes, fetchWithRetry, formatDuration, formatStatsAscii, generateWalletMnemonic, getAgenticModels, getModelContextWindow, getPartnerService, getProxyPort, getSessionId, getStats, hashRequestContent, injectAuthProfile, injectModelsConfig, isAgenticModel, isBalanceError, isBlockrunWebSearchDisabled, isEmptyWalletError, isInsufficientFundsError, isRetryable, isRpcError, isTwzrdX402GateEnabled, isValidMnemonic, loadPaymentChain, logUsage, parseCallArgs, registerSpendPolicyHook, registerTwzrdX402GateHook, removeRuntimeMcpConfig, resolveModelAlias, resolvePaymentChain, savePaymentChain, setRuntimeProviderConfig, setupSolana, startProxy, syncAgentModelCache };
 export type { AggregatedStats, BalanceInfo, CachedLLMResponse, CachedResponse, CheckResult, CounterpartyInfo, DailyStats, DerivedKeys, InsufficientFundsInfo, LowBalanceInfo, PartnerServiceDefinition, PartnerToolDefinition, PayFetch, PaymentChain, PolicyList, ProxyHandle, ProxyOptions, QuotedRequirements, ResponseCacheConfig, RetryConfig, SessionConfig, SessionEntry, SolanaBalanceInfo, SpendControlOptions, SpendControlStorage, SpendLimits, SpendRecord, SpendWindow, SpendingStatus, SufficiencyResult, UsageEntry, WalletConfig, WalletResolution };

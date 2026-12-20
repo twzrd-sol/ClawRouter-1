@@ -59323,30 +59323,33 @@ function assertSpendPolicyAllows(control, selected) {
   }
   return control.reserve(estimatedCost3);
 }
+function releaseSpendPolicyReservation(selected) {
+  const held = spendPolicyReservations.get(selected);
+  if (held === void 0) return;
+  spendPolicyReservations.delete(selected);
+  held.control.releaseReservation(held.id);
+}
 function registerSpendPolicyHook(x402, control) {
-  const reservations = /* @__PURE__ */ new WeakMap();
   x402.onBeforePaymentCreation(async (ctx) => {
     const selected = ctx.selectedRequirements;
     const reservationId = assertSpendPolicyAllows(control, selected);
     if (reservationId !== void 0) {
-      reservations.set(ctx.selectedRequirements, reservationId);
+      spendPolicyReservations.set(ctx.selectedRequirements, {
+        control,
+        id: reservationId
+      });
     }
   });
   x402.onAfterPaymentCreation(async (ctx) => {
     const key3 = ctx.selectedRequirements;
-    const id2 = reservations.get(key3);
-    if (id2 !== void 0) {
-      reservations.delete(key3);
-      control.settleReservation(id2, { action: "x402 payment" });
+    const held = spendPolicyReservations.get(key3);
+    if (held !== void 0) {
+      spendPolicyReservations.delete(key3);
+      held.control.settleReservation(held.id, { action: "x402 payment" });
     }
   });
   x402.onPaymentCreationFailure(async (ctx) => {
-    const key3 = ctx.selectedRequirements;
-    const id2 = reservations.get(key3);
-    if (id2 !== void 0) {
-      reservations.delete(key3);
-      control.releaseReservation(id2);
-    }
+    releaseSpendPolicyReservation(ctx.selectedRequirements);
   });
 }
 function settledChargeUsd(response) {
@@ -59408,7 +59411,7 @@ function formatDuration(seconds) {
     return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
   }
 }
-var WALLET_DIR, HOUR_MS, DAY_MS, CAIP2_BASE, CAIP2_SOLANA_MAINNET, PAYABLE_NETWORKS, POLICY_LISTS, ADDRESS_LISTS, EVM_ADDRESS, UnreadableSpendPolicyError, MalformedSpendPolicyError, SpendPolicyConflictError, FileSpendControlStorage, InMemorySpendControlStorage, RESERVATION_TTL_MS, SpendControl, sharedControlHost, SpendPolicyError, CANONICAL_AMOUNT;
+var WALLET_DIR, HOUR_MS, DAY_MS, CAIP2_BASE, CAIP2_SOLANA_MAINNET, PAYABLE_NETWORKS, POLICY_LISTS, ADDRESS_LISTS, EVM_ADDRESS, UnreadableSpendPolicyError, MalformedSpendPolicyError, SpendPolicyConflictError, FileSpendControlStorage, InMemorySpendControlStorage, RESERVATION_TTL_MS, SpendControl, sharedControlHost, SpendPolicyError, CANONICAL_AMOUNT, spendPolicyReservations;
 var init_spend_control = __esm({
   "src/spend-control.ts"() {
     "use strict";
@@ -60024,6 +60027,7 @@ var init_spend_control = __esm({
       }
     };
     CANONICAL_AMOUNT = /^\d+$/;
+    spendPolicyReservations = /* @__PURE__ */ new WeakMap();
   }
 });
 
@@ -89430,6 +89434,45 @@ var init_auth = __esm({
     CORE_CHAIN_FILE = join7(CORE_WALLET_DIR, ".chain");
     legacyWalletDivergenceWarned = false;
     chainOverrideWarned = false;
+  }
+});
+
+// src/twzrd-x402-gate.ts
+import { createTwzrdPayKitBeforePaymentHook, routerProfile } from "twzrd-x402-gate";
+function isTwzrdX402GateEnabled(option, env = process.env) {
+  if (option === true) return true;
+  if (option === false) return false;
+  const raw = (env.TWZRD_X402_GATE ?? "").trim().toLowerCase();
+  return ENABLED_SPELLINGS.has(raw);
+}
+function registerTwzrdX402GateHook(x402) {
+  const evaluate = createTwzrdPayKitBeforePaymentHook(routerProfile({ failOpen: false }));
+  x402.onBeforePaymentCreation(async (ctx) => {
+    try {
+      const result = await evaluate(ctx);
+      if (result && result.abort) {
+        throw new TwzrdGateError(result.reason);
+      }
+    } catch (err) {
+      releaseSpendPolicyReservation(ctx.selectedRequirements);
+      if (err instanceof TwzrdGateError) throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      throw new TwzrdGateError(message);
+    }
+  });
+}
+var ENABLED_SPELLINGS, TwzrdGateError;
+var init_twzrd_x402_gate = __esm({
+  "src/twzrd-x402-gate.ts"() {
+    "use strict";
+    init_spend_control();
+    ENABLED_SPELLINGS = /* @__PURE__ */ new Set(["1", "true", "on", "yes"]);
+    TwzrdGateError = class extends SpendPolicyError {
+      constructor(reason) {
+        super(reason);
+        this.name = "TwzrdGateError";
+      }
+    };
   }
 });
 
@@ -156621,6 +156664,13 @@ async function startProxy(options) {
     registerSpendPolicyHook(x402, spendControl);
     registerExactEvmScheme(x402, { signer: evmSigner });
   }
+  const twzrdX402Gate = isTwzrdX402GateEnabled(options.twzrdX402Gate);
+  if (x402 && twzrdX402Gate) {
+    console.log(
+      `[ClawRouter] TWZRD x402 gate on (twzrd-x402-gate@0.31.0, routerProfile failOpen=false)`
+    );
+    registerTwzrdX402GateHook(x402);
+  }
   let solanaAddress;
   if (x402 && solanaPrivateKeyBytes) {
     const { registerExactSvmScheme: registerExactSvmScheme2 } = await Promise.resolve().then(() => (init_client4(), client_exports3));
@@ -156687,6 +156737,7 @@ async function startProxy(options) {
         });
         registerCostCapHook(hooks);
         if (spendControl) registerSpendPolicyHook(client, spendControl);
+        if (twzrdX402Gate) registerTwzrdX402GateHook(client);
         registerSigningRecorders(hooks);
       }
     });
@@ -158492,9 +158543,7 @@ async function proxyRequest(req, res, apiBase, payFetch, options, routerOpts, de
           console.log(`[ClawRouter] /imagegen command \u2192 showing usage help`);
           return;
         }
-        console.log(
-          `[ClawRouter] /imagegen command \u2192 ${imageModel} (${imageSize}): ${imagePrompt.slice(0, 80)}...`
-        );
+        console.log(`[ClawRouter] /imagegen command \u2192 ${imageModel} (${imageSize})`);
         const imagegenAbort = new AbortController();
         res.on("close", () => {
           if (!res.writableEnded) imagegenAbort.abort();
@@ -158785,9 +158834,7 @@ async function proxyRequest(req, res, apiBase, payFetch, options, routerOpts, de
           sendImg2ImgText(`Failed to read image file: ${fileErrMsg}`);
           return;
         }
-        console.log(
-          `[ClawRouter] /img2img \u2192 ${img2imgModel} (${img2imgSize}): ${img2imgPrompt.slice(0, 80)}`
-        );
+        console.log(`[ClawRouter] /img2img \u2192 ${img2imgModel} (${img2imgSize})`);
         const img2imgAbort = new AbortController();
         res.on("close", () => {
           if (!res.writableEnded) img2imgAbort.abort();
@@ -160677,7 +160724,7 @@ data: [DONE]
       const sameCount = tailChars.filter((c) => c === firstChar).length;
       if (isPunct && sameCount >= 60) {
         console.warn(
-          `[ClawRouter] \u26A0\uFE0F  Degenerate output detected \u2014 model=${actualModelUsed || "unknown"} len=${accumulatedContent.length} head=${JSON.stringify(accumulatedContent.slice(0, 40))} tail_repeats_${JSON.stringify(firstChar)}=${sameCount}/80`
+          `[ClawRouter] \u26A0\uFE0F  Degenerate output detected \u2014 model=${actualModelUsed || "unknown"} len=${accumulatedContent.length} tail_repeats=${sameCount}/80`
         );
       }
     }
@@ -160816,6 +160863,7 @@ var init_proxy = __esm({
     init_payment_chain();
     init_api_key();
     init_spend_control();
+    init_twzrd_x402_gate();
     init_session_spend();
     init_compression();
     init_errors6();
@@ -310992,6 +311040,7 @@ __export(index_exports, {
   SolanaBalanceMonitor: () => SolanaBalanceMonitor,
   SpendControl: () => SpendControl,
   SpendPolicyError: () => SpendPolicyError,
+  TwzrdGateError: () => TwzrdGateError,
   UnreadableSpendPolicyError: () => UnreadableSpendPolicyError,
   VISIBLE_OPENCLAW_MODELS: () => VISIBLE_OPENCLAW_MODELS,
   assertSpendPolicyAllows: () => assertSpendPolicyAllows,
@@ -311029,11 +311078,13 @@ __export(index_exports, {
   isInsufficientFundsError: () => isInsufficientFundsError,
   isRetryable: () => isRetryable,
   isRpcError: () => isRpcError2,
+  isTwzrdX402GateEnabled: () => isTwzrdX402GateEnabled,
   isValidMnemonic: () => isValidMnemonic,
   loadPaymentChain: () => loadPaymentChain,
   logUsage: () => logUsage,
   parseCallArgs: () => parseCallArgs,
   registerSpendPolicyHook: () => registerSpendPolicyHook,
+  registerTwzrdX402GateHook: () => registerTwzrdX402GateHook,
   removeRuntimeMcpConfig: () => removeRuntimeMcpConfig,
   resolveModelAlias: () => resolveModelAlias,
   resolvePaymentChain: () => resolvePaymentChain,
@@ -311637,6 +311688,7 @@ async function startProxyInBackground(api, startupGeneration) {
     // registered below use the same instance, so hourly/daily/session windows
     // cover every surface and a /policy write reaches the live signer.
     spendControl: sharedControl,
+    twzrdX402Gate: typeof api.pluginConfig?.twzrdX402Gate === "boolean" ? api.pluginConfig.twzrdX402Gate : void 0,
     onCatalogUpdated: (catalogModels) => {
       if (startupGeneration !== void 0 && !isProxyStartupCurrent(startupGeneration)) return;
       injectModelsConfig(api.logger, { catalogModels });
@@ -312464,6 +312516,7 @@ var init_index = __esm({
     init_solana_balance();
     init_pay_fetch();
     init_spend_control();
+    init_twzrd_x402_gate();
     init_wallet2();
     init_auth();
     init_errors6();
@@ -313037,6 +313090,7 @@ init_wallet2();
 init_stats();
 init_proxy();
 init_spend_control();
+init_twzrd_x402_gate();
 init_version4();
 import { platform, arch, freemem, totalmem } from "os";
 import { existsSync as existsSync7, readFileSync as readFileSync9 } from "fs";
@@ -313386,6 +313440,9 @@ function createDoctorX402Client(opts) {
   const evmSigner = toClientEvmSigner(account, publicClient);
   const x402 = new x402Client().setSpendControls(false);
   registerSpendPolicyHook(x402, opts.spendControl ?? getSharedSpendControl());
+  if (isTwzrdX402GateEnabled(opts.twzrdX402Gate)) {
+    registerTwzrdX402GateHook(x402);
+  }
   registerExactEvmScheme(x402, { signer: evmSigner });
   return x402;
 }
@@ -313674,6 +313731,8 @@ Environment Variables:
   BLOCKRUN_WALLET_KEY     Private key for x402 payments (auto-generated if not set)
   BLOCKRUN_PROXY_PORT     Default proxy port (default: 8402)
   CLAWROUTER_PAYMENT_CHAIN  solana | base | arc \u2014 overrides the saved chain
+  TWZRD_X402_GATE         Set to 1 to refuse x402 payments TWZRD would block
+                          (off by default; fail-closed; after SpendControl)
 
 For more info: https://blockrun.ai/clawrouter.md
 `);

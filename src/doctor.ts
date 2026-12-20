@@ -37,6 +37,7 @@ import { getSolanaAddress } from "./wallet.js";
 import { getStats } from "./stats.js";
 import { getProxyPort } from "./proxy.js";
 import { getSharedSpendControl, registerSpendPolicyHook, SpendControl } from "./spend-control.js";
+import { isTwzrdX402GateEnabled, registerTwzrdX402GateHook } from "./twzrd-x402-gate.js";
 import { VERSION } from "./version.js";
 
 // Types
@@ -526,6 +527,8 @@ export function createDoctorX402Client(opts: {
   walletKey: string;
   /** Default: the same on-disk policy the proxy reads. Inject in tests. */
   spendControl?: SpendControl;
+  /** Same opt-in as startProxy; default reads TWZRD_X402_GATE. */
+  twzrdX402Gate?: boolean;
 }): x402Client {
   const account = privateKeyToAccount(opts.walletKey as `0x${string}`);
   const publicClient = createPublicClient({ chain: base, transport: http() });
@@ -533,6 +536,9 @@ export function createDoctorX402Client(opts: {
   // Same as the proxy: ClawRouter enforces its own limits, not the SDK's $1 default.
   const x402 = new x402Client().setSpendControls(false);
   registerSpendPolicyHook(x402, opts.spendControl ?? getSharedSpendControl());
+  if (isTwzrdX402GateEnabled(opts.twzrdX402Gate)) {
+    registerTwzrdX402GateHook(x402);
+  }
   registerExactEvmScheme(x402, { signer: evmSigner });
   return x402;
 }
